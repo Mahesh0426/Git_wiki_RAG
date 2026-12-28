@@ -138,7 +138,7 @@ function QueuedNotice({ message }) {
   );
 }
 
-function AssistantBubble({ content, sources, repo, queued }) {
+function AssistantBubble({ content, sources, repo, queued, streaming }) {
   return (
     <div className="animate-fade-up flex items-start gap-2.5">
       <AssistantAvatar />
@@ -155,9 +155,15 @@ function AssistantBubble({ content, sources, repo, queued }) {
             >
               {content}
             </ReactMarkdown>
+            {streaming && (
+              <span
+                className="animate-typing-dot ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-accent align-baseline"
+                aria-hidden="true"
+              />
+            )}
           </div>
         </div>
-        {sources?.length > 0 && <SourcesList sources={sources} repo={repo} />}
+        {!streaming && sources?.length > 0 && <SourcesList sources={sources} repo={repo} />}
       </div>
     </div>
   );
@@ -183,7 +189,8 @@ export default function MessageBubble({ message, repo }) {
     return <UserBubble content={message.content} />;
   }
 
-  if (message.streaming) {
+  // Waiting for the first token: show the "reading" indicator
+  if (message.streaming && !message.content) {
     return <StreamingBubble repo={repo} />;
   }
 
@@ -197,6 +204,7 @@ export default function MessageBubble({ message, repo }) {
       sources={message.sources}
       repo={repo}
       queued={message.queued}
+      streaming={Boolean(message.streaming)}
     />
   );
 }

@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, SendHorizonal } from "lucide-react";
 
-export default function ChatInput({ onSubmit, loading, hasRepo, activeRepo }) {
+export default function ChatInput({
+  onSubmit,
+  loading,
+  hasRepo,
+  activeRepo,
+  indexing = false,
+}) {
   const [value, setValue] = useState("");
   const textareaRef = useRef(null);
 
-  const canSend = Boolean(value.trim()) && hasRepo && !loading;
+  const canSend = Boolean(value.trim()) && hasRepo && !loading && !indexing;
 
   // Auto-resize the textarea up to 6 rows
   useEffect(() => {
@@ -34,7 +40,7 @@ export default function ChatInput({ onSubmit, loading, hasRepo, activeRepo }) {
       <div className="mx-auto w-full max-w-3xl">
         <div
           className={`border-line flex items-end gap-2 rounded-2xl border bg-canvas p-2 shadow-lg shadow-black/20 transition-colors focus-within:border-accent/50 focus-within:ring-2 focus-within:ring-accent/15 ${
-            hasRepo ? "" : "opacity-70"
+            hasRepo && !indexing ? "" : "opacity-70"
           }`}
         >
           <textarea
@@ -44,12 +50,14 @@ export default function ChatInput({ onSubmit, loading, hasRepo, activeRepo }) {
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
-              hasRepo
+              indexing
+                ? `Indexing ${activeRepo}… please wait until it finishes`
+                : hasRepo
                 ? `Ask anything about ${activeRepo}…`
                 : "Select or index a repository to start chatting…"
             }
             aria-label="Ask a question about the active repository"
-            disabled={!hasRepo}
+            disabled={!hasRepo || indexing}
             className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-[14px] leading-relaxed text-text-primary placeholder:text-text-faint focus:outline-none disabled:cursor-not-allowed"
           />
 

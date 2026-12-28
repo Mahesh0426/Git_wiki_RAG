@@ -2,6 +2,7 @@ import { inngest } from "../client.js";
 import { fetchRepoFiles, parseRepo } from "../../services/github.js";
 import { chunkFiles } from "../../services/chunking.js";
 import { saveChunks } from "../../services/vectorStore.js";
+import { setIndexStatus } from "../../services/indexStatus.js";
 
 export const indexRepo = inngest.createFunction(
   {
@@ -26,28 +27,41 @@ export const indexRepo = inngest.createFunction(
 
     const repoKey = `${owner}/${repoName}`;
 
-    // Step 1: Fetch files from GitHub
-    const files = await step.run("fetch-github-files", async () => {
-      return fetchRepoFiles(rawToken, owner, repoName);
-    });
+    try {
+      // Step 1: Fetch files from GitHub
+      const files = await step.run("fetch-github-files", async () => {
+        setIndexStatus(repoKey, { status: "indexing", stage: "fetching" });
+        return fetchRepoFiles(rawToken, owner, repoName);
+      });
 
-    // Step 2: Chunk the files
-    const chunks = await step.run("chunk-files", async () => {
-      return chunkFiles(files, repoKey);
-    });
+      // Step 2: Chunk the files
+      const chunks = await step.run("chunk-files", async () => {
+        setIndexStatus(repoKey, { stage: "chunking" });
+        return chunkFiles(files, repoKey);
+      });
 
-    // Step 3: Save the chunks to Pinecone
-    const saveResult = await step.run("save-to-pinecone", async () => {
-      return saveChunks(repoKey, chunks);
-    });
+      // Step 3: Save the chunks to Pinecone
+      const saveResult = await step.run("save-to-pinecone", async () => {
+        setIndexStatus(repoKey, { stage: "embedding" });
+        return saveChunks(repoKey, chunks);
+      });
 
-    // Return the summary result
-    return {
-      repo: repoKey,
-      fileCount: files.length,
-      chunkCount: chunks.length,
-      saved: saveResult.saved,
-    };
+      await step.run("mark-ready", async () => {
+        setIndexStatus(repoKey, { status: "ready", stage: "done", error: null });
+      });
+
+      return {
+        repo: repoKey,
+        fileCount: files.length,
+        chunkCount: chunks.length,
+        saved: saveResult.saved,
+      };
+    } catch (error) {
+      setIndexStatus(repoKey, {
+        status: "failed",
+        error: error?.message || "Indexing failed",
+      });
+      throw error;
+    }
   },
 );
-

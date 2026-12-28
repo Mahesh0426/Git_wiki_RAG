@@ -8,7 +8,7 @@ import ChatContainer from "./components/chat/ChatContainer.jsx";
 import ChatInput from "./components/chat/ChatInput.jsx";
 import IndexRepoModal from "./components/repo/IndexRepoModal.jsx";
 
-import { askQuestion } from "./services/api.js";
+import { askQuestionStream, getIndexStatus } from "./services/api.js";
 
 const STORAGE_PREFIX = "gitwiki:workspace";
 
@@ -42,6 +42,77 @@ function Workspace() {
   const [messagesByRepo, setMessagesByRepo] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [showIndexModal, setShowIndexModal] = useState(false);
+  // repo -> { status: "indexing" | "failed", stage?, error? }; absent = ready
+  const [indexState, setIndexState] = useState({});
+
+  const indexingKey = Object.keys(indexState)
+    .filter((r) => indexState[r].status === "indexing")
+    .sort()
+    .join("|");
+
+  // Poll the backend while any repo is indexing. On reload, a repo that was
+  // mid-index is re-checked here once the user's repos are known.
+  useEffect(() => {
+    if (!indexingKey) return undefined;
+    const controller = new AbortController();
+    const repoList = indexingKey.split("|");
+
+    const tick = async () => {
+      for (const repo of repoList) {
+        try {
+          const info = await getIndexStatus(repo, controller.signal);
+          setIndexState((prev) => {
+            if (prev[repo]?.status !== "indexing") return prev;
+            if (info.status === "indexing") {
+              return prev[repo].stage === info.stage
+                ? prev
+                : { ...prev, [repo]: { status: "indexing", stage: info.stage } };
+            }
+            const next = { ...prev };
+            if (info.status === "failed") {
+              next[repo] = { status: "failed", error: info.error };
+            } else {
+              delete next[repo]; // ready (or unknown after a server restart)
+            }
+            return next;
+          });
+        } catch {
+          /* transient network error — try again on the next tick */
+        }
+      }
+    };
+
+    const id = window.setInterval(tick, 2000);
+    tick();
+    return () => {
+      controller.abort();
+      window.clearInterval(id);
+    };
+  }, [indexingKey]);
+
+  // After a page reload, find out if any saved repo is still indexing
+  useEffect(() => {
+    let cancelled = false;
+    repos.forEach(async (repo) => {
+      try {
+        const info = await getIndexStatus(repo);
+        if (cancelled || info.status !== "indexing") return;
+        setIndexState((prev) => ({
+          ...prev,
+          [repo]: { status: "indexing", stage: info.stage },
+        }));
+      } catch {
+        /* backend unreachable — ignore */
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const activeIndex = activeRepo ? indexState[activeRepo] : undefined;
+  const isActiveIndexing = activeIndex?.status === "indexing";
 
   const messages = activeRepo ? (messagesByRepo[activeRepo] ?? []) : [];
 
@@ -59,6 +130,10 @@ function Workspace() {
 
   const handleIndexSuccess = useCallback((repo) => {
     setRepos((prev) => (prev.includes(repo) ? prev : [...prev, repo]));
+    setIndexState((prev) => ({
+      ...prev,
+      [repo]: { status: "indexing", stage: "queued" },
+    }));
     setActiveRepo(repo);
     setShowIndexModal(false);
   }, []);
@@ -80,7 +155,7 @@ function Workspace() {
   const handleAsk = useCallback(
     async (question) => {
       const text = question.trim();
-      if (!text || !activeRepo || isLoading) return;
+      if (!text || !activeRepo || isLoading || isActiveIndexing) return;
 
       const userMessage = {
         id: crypto.randomUUID(),
@@ -103,27 +178,34 @@ function Workspace() {
       }));
       setIsLoading(true);
 
-      try {
-        const result = await askQuestion({ repo: activeRepo, question: text });
+      const patchAssistant = (patch) =>
         setMessagesByRepo((prev) => ({
           ...prev,
           [activeRepo]: (prev[activeRepo] ?? []).map((m) =>
             m.id === assistantPlaceholder.id
-              ? {
-                  ...m,
-                  streaming: false,
-                  content: result.answer,
-                  sources: result.sources,
-                  queued: result.queued
-                    ? {
-                        message:
-                          "Question accepted — the async worker is preparing an answer. Keep chatting or check the Inngest dashboard for progress.",
-                      }
-                    : null,
-                }
+              ? typeof patch === "function"
+                ? patch(m)
+                : { ...m, ...patch }
               : m,
           ),
         }));
+
+      try {
+        const result = await askQuestionStream({
+          repo: activeRepo,
+          question: text,
+          onSources: (sources) => patchAssistant({ sources }),
+          onToken: (token) =>
+            patchAssistant((m) => ({
+              ...m,
+              content: (m.content ?? "") + token,
+            })),
+        });
+        patchAssistant({
+          streaming: false,
+          content: result.answer,
+          sources: result.sources,
+        });
       } catch (err) {
         setMessagesByRepo((prev) => ({
           ...prev,
@@ -143,7 +225,7 @@ function Workspace() {
         setIsLoading(false);
       }
     },
-    [activeRepo, isLoading],
+    [activeRepo, isLoading, isActiveIndexing],
   );
 
   return (
@@ -153,6 +235,7 @@ function Workspace() {
         <Sidebar
           repos={repos}
           activeRepo={activeRepo}
+          indexState={indexState}
           onSelect={setActiveRepo}
           onDelete={handleDeleteRepo}
           onOpenIndex={() => setShowIndexModal(true)}
@@ -169,6 +252,8 @@ function Workspace() {
           messages={messages}
           isLoading={isLoading}
           activeRepo={activeRepo}
+          indexInfo={activeIndex}
+          onRetryIndex={() => setShowIndexModal(true)}
           onAsk={handleAsk}
           onOpenIndex={() => setShowIndexModal(true)}
         />
@@ -177,6 +262,7 @@ function Workspace() {
           loading={isLoading}
           hasRepo={Boolean(activeRepo)}
           activeRepo={activeRepo}
+          indexing={isActiveIndexing}
         />
       </div>
 

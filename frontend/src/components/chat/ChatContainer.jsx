@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
 import {
+  AlertTriangle,
   BookOpen,
   Braces,
   Database,
   GitBranch,
   Layers,
+  Loader2,
   Plus,
   Sparkles,
 } from "lucide-react";
@@ -24,6 +26,85 @@ const QUICK_PROMPTS = [
     prompt: "List the main API endpoints and their purpose",
   },
 ];
+
+const INDEX_STAGES = [
+  { key: "queued", label: "Queued" },
+  { key: "fetching", label: "Fetching files from GitHub" },
+  { key: "chunking", label: "Splitting code into chunks" },
+  { key: "embedding", label: "Embedding & saving to Pinecone" },
+];
+
+function IndexingPanel({ repo, stage }) {
+  const current = Math.max(
+    0,
+    INDEX_STAGES.findIndex((s) => s.key === stage),
+  );
+  return (
+    <div className="flex h-full items-center justify-center px-4">
+      <div className="animate-fade-up w-full max-w-md text-center" role="status">
+        <div className="bg-accent-soft border-accent/25 mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border">
+          <Loader2 size={26} className="text-accent animate-spin" aria-hidden="true" />
+        </div>
+        <h2 className="text-text-primary mt-6 text-xl font-bold tracking-tight">
+          Indexing <span className="text-accent font-mono">{repo}</span>
+        </h2>
+        <p className="text-text-secondary mt-3 text-sm leading-relaxed">
+          Please wait — this can take a minute for larger repositories. You can
+          start asking questions as soon as it finishes.
+        </p>
+        <ol className="border-line bg-panel mt-6 space-y-2.5 rounded-xl border px-5 py-4 text-left">
+          {INDEX_STAGES.map((s, i) => (
+            <li key={s.key} className="flex items-center gap-2.5 text-[13px]">
+              {i < current ? (
+                <span className="text-success w-4 text-center" aria-hidden="true">✓</span>
+              ) : i === current ? (
+                <Loader2 size={14} className="text-accent w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <span className="bg-line mx-1.5 h-1.5 w-1.5 rounded-full" aria-hidden="true" />
+              )}
+              <span
+                className={
+                  i === current
+                    ? "text-text-primary font-medium"
+                    : i < current
+                      ? "text-text-muted"
+                      : "text-text-faint"
+                }
+              >
+                {s.label}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function IndexFailedPanel({ repo, error, onRetry }) {
+  return (
+    <div className="flex h-full items-center justify-center px-4">
+      <div className="animate-fade-up max-w-md text-center" role="alert">
+        <div className="bg-danger-soft border-danger/30 mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border">
+          <AlertTriangle size={26} className="text-danger" aria-hidden="true" />
+        </div>
+        <h2 className="text-text-primary mt-6 text-xl font-bold tracking-tight">
+          Indexing failed for <span className="font-mono">{repo}</span>
+        </h2>
+        {error && (
+          <p className="text-text-secondary mt-3 text-sm leading-relaxed">{error}</p>
+        )}
+        <button
+          type="button"
+          onClick={onRetry}
+          className="bg-accent hover:bg-accent-hover mt-6 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition-colors"
+        >
+          Try indexing again
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function EmptyState({ activeRepo, onAsk, onOpenIndex }) {
   if (!activeRepo) {
@@ -106,12 +187,19 @@ export default function ChatContainer({
   messages,
   isLoading,
   activeRepo,
+  indexInfo,
+  onRetryIndex,
   onAsk,
   onOpenIndex,
 }) {
   const scrollRef = useRef(null);
 
   const hasMessages = messages.length > 0;
+
+  const lastMessage = messages[messages.length - 1];
+  const streamingLength = lastMessage?.streaming
+    ? (lastMessage.content?.length ?? 0)
+    : -1;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -121,13 +209,22 @@ export default function ChatContainer({
     ).matches;
     el.scrollTo({
       top: el.scrollHeight,
-      behavior: reduceMotion ? "auto" : "smooth",
+      // Smooth scrolling lags behind fast token updates, so jump while streaming
+      behavior: reduceMotion || streamingLength >= 0 ? "auto" : "smooth",
     });
-  }, [messages.length, isLoading]);
+  }, [messages.length, isLoading, streamingLength]);
 
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-      {hasMessages ? (
+      {indexInfo?.status === "indexing" ? (
+        <IndexingPanel repo={activeRepo} stage={indexInfo.stage} />
+      ) : indexInfo?.status === "failed" ? (
+        <IndexFailedPanel
+          repo={activeRepo}
+          error={indexInfo.error}
+          onRetry={onRetryIndex}
+        />
+      ) : hasMessages ? (
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
           {messages.map((message) => (
             <MessageBubble

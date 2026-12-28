@@ -2,13 +2,21 @@ import { useMemo, useState } from "react";
 import {
   GitBranch,
   HardDrive,
+  Loader2,
   Plus,
   Search,
   Trash2,
   X,
 } from "lucide-react";
 
-export default function Sidebar({ repos, activeRepo, onSelect, onDelete, onOpenIndex }) {
+export default function Sidebar({
+  repos,
+  activeRepo,
+  indexState = {},
+  onSelect,
+  onDelete,
+  onOpenIndex,
+}) {
   const [query, setQuery] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(null);
 
@@ -88,6 +96,7 @@ export default function Sidebar({ repos, activeRepo, onSelect, onDelete, onOpenI
               const isActive = repo === activeRepo;
               const isConfirming = confirmingDelete === repo;
               const [owner, name] = repo.split("/");
+              const idx = indexState[repo];
               return (
                 <li key={repo}>
                   <div
@@ -122,7 +131,16 @@ export default function Sidebar({ repos, activeRepo, onSelect, onDelete, onOpenI
                         >
                           {owner}/{name}
                         </span>
-                        {isActive && (
+                        {idx?.status === "indexing" ? (
+                          <span className="text-info flex items-center gap-1 text-[10px] font-medium tracking-wide uppercase">
+                            <Loader2 size={10} className="animate-spin" aria-hidden="true" />
+                            Indexing…
+                          </span>
+                        ) : idx?.status === "failed" ? (
+                          <span className="text-danger block text-[10px] font-medium tracking-wide uppercase">
+                            Indexing failed
+                          </span>
+                        ) : isActive && (
                           <span className="text-accent block text-[10px] font-medium tracking-wide uppercase">
                             ● Active
                           </span>

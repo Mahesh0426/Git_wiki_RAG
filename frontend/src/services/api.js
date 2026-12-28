@@ -75,6 +75,22 @@ export async function indexRepository({ repo, githubToken }) {
 }
 
 /**
+ * Check indexing progress for a repo.
+ * GET /api/index/status?repo=owner/repo
+ * Resolves { status: "indexing" | "ready" | "failed" | "unknown", stage?, error? }
+ */
+export async function getIndexStatus(repo, signal) {
+  const res = await fetch(
+    `${API_BASE_URL}/api/index/status?repo=${encodeURIComponent(repo)}`,
+    { signal },
+  );
+  if (!res.ok) {
+    throw new ApiError(`Status check failed (HTTP ${res.status})`, res.status);
+  }
+  return parseJsonSafe(res, { status: "unknown" });
+}
+
+/**
  * Ask a question against an indexed repo.
  * POST /api/chat  { repo, question }
  *
@@ -118,6 +134,92 @@ export async function askQuestion({ repo, question, signal }) {
     answer: "Received an unexpected response from the server. Please try again.",
     sources: [],
   };
+}
+
+/**
+ * Ask a question and stream the answer as it is generated.
+ * POST /api/chat/stream  (Server-Sent Events)
+ *
+ * Callbacks: onSources(string[]), onToken(string).
+ * Resolves with { answer, sources } once the stream completes.
+ */
+export async function askQuestionStream({
+  repo,
+  question,
+  signal,
+  onSources,
+  onToken,
+}) {
+  const res = await fetch(`${API_BASE_URL}/api/chat/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ repo, question }),
+    signal,
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res, null);
+    throw new ApiError(
+      data?.error || `Chat request failed (HTTP ${res.status})`,
+      res.status,
+    );
+  }
+  if (!res.body) {
+    throw new ApiError("Streaming is not supported by this browser.", 0);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let answer = "";
+  let sources = [];
+  let finished = false;
+
+  const handleEvent = (raw) => {
+    let event = "message";
+    const dataLines = [];
+    for (const line of raw.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
+    }
+    if (!dataLines.length) return;
+    let data;
+    try {
+      data = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+
+    if (event === "sources") {
+      sources = Array.isArray(data) ? data : [];
+      onSources?.(sources);
+    } else if (event === "token") {
+      answer += data;
+      onToken?.(data);
+    } else if (event === "error") {
+      throw new ApiError(String(data), 500);
+    } else if (event === "done") {
+      finished = true;
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
+
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) !== -1) {
+      handleEvent(buffer.slice(0, idx));
+      buffer = buffer.slice(idx + 2);
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) handleEvent(buffer);
+
+  if (!finished && !answer) {
+    throw new ApiError("The response stream ended unexpectedly.", 0);
+  }
+  return { answer, sources };
 }
 
 /**
