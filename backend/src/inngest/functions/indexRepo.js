@@ -2,6 +2,7 @@ import { inngest } from "../client.js";
 import { fetchRepoFiles, parseRepo } from "../../services/github.js";
 import { chunkFiles } from "../../services/chunking.js";
 import { saveChunks } from "../../services/vectorStore.js";
+import { clearSuggestionsCache } from "../../services/rag.js";
 import { setIndexStatus } from "../../services/indexStatus.js";
 
 export const indexRepo = inngest.createFunction(
@@ -47,6 +48,7 @@ export const indexRepo = inngest.createFunction(
       });
 
       await step.run("mark-ready", async () => {
+        clearSuggestionsCache(repoKey); // re-index => regenerate suggestions
         setIndexStatus(repoKey, { status: "ready", stage: "done", error: null });
       });
 

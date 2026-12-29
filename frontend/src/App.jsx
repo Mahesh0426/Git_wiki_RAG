@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { SignedIn, SignedOut, useUser } from "@clerk/clerk-react";
+import { useSession } from "./lib/auth-client.js";
 
 import LoginHero from "./components/auth/LoginHero.jsx";
 import Header from "./components/layout/Header.jsx";
@@ -8,7 +8,7 @@ import ChatContainer from "./components/chat/ChatContainer.jsx";
 import ChatInput from "./components/chat/ChatInput.jsx";
 import IndexRepoModal from "./components/repo/IndexRepoModal.jsx";
 
-import { askQuestionStream, getIndexStatus } from "./services/api.js";
+import { askQuestionStream, getIndexStatus, getSuggestions } from "./services/api.js";
 
 const STORAGE_PREFIX = "gitwiki:workspace";
 
@@ -30,8 +30,7 @@ function readWorkspace(userId) {
   }
 }
 
-function Workspace() {
-  const { user } = useUser();
+function Workspace({ user }) {
   const userId = user?.id ?? "anonymous";
 
   const [repos, setRepos] = useState(() => readWorkspace(userId).repos);
@@ -114,6 +113,31 @@ function Workspace() {
   const activeIndex = activeRepo ? indexState[activeRepo] : undefined;
   const isActiveIndexing = activeIndex?.status === "indexing";
 
+  // repo -> string[] (generated) | "loading" | "failed"
+  const [suggestionsByRepo, setSuggestionsByRepo] = useState({});
+  const suggestionsState = activeRepo ? suggestionsByRepo[activeRepo] : undefined;
+
+  // Generate project-specific starter questions once the repo is ready
+  useEffect(() => {
+    if (!activeRepo || isActiveIndexing || activeIndex?.status === "failed") return;
+    if (suggestionsState !== undefined) return;
+
+    // No abort on cleanup: setting "loading" below re-runs this effect, and
+    // results are keyed by repo so a late response is always safe to store.
+    const repo = activeRepo;
+    setSuggestionsByRepo((prev) => ({ ...prev, [repo]: "loading" }));
+    getSuggestions(repo)
+      .then((list) =>
+        setSuggestionsByRepo((prev) => ({
+          ...prev,
+          [repo]: list.length ? list : "failed",
+        })),
+      )
+      .catch(() =>
+        setSuggestionsByRepo((prev) => ({ ...prev, [repo]: "failed" })),
+      );
+  }, [activeRepo, isActiveIndexing, activeIndex?.status, suggestionsState]);
+
   const messages = activeRepo ? (messagesByRepo[activeRepo] ?? []) : [];
 
   // Persist the per-user workspace in localStorage
@@ -134,6 +158,11 @@ function Workspace() {
       ...prev,
       [repo]: { status: "indexing", stage: "queued" },
     }));
+    setSuggestionsByRepo((prev) => {
+      const rest = { ...prev };
+      delete rest[repo];
+      return rest;
+    });
     setActiveRepo(repo);
     setShowIndexModal(false);
   }, []);
@@ -253,6 +282,7 @@ function Workspace() {
           isLoading={isLoading}
           activeRepo={activeRepo}
           indexInfo={activeIndex}
+          suggestions={suggestionsState}
           onRetryIndex={() => setShowIndexModal(true)}
           onAsk={handleAsk}
           onOpenIndex={() => setShowIndexModal(true)}
@@ -277,9 +307,9 @@ function Workspace() {
 }
 
 export default function App() {
-  const { isLoaded } = useUser();
+  const { data: session, isPending } = useSession();
 
-  if (!isLoaded) {
+  if (isPending) {
     return (
       <div className="bg-canvas flex h-full items-center justify-center">
         <div className="flex flex-col items-center gap-4">
@@ -290,14 +320,7 @@ export default function App() {
     );
   }
 
-  return (
-    <>
-      <SignedOut>
-        <LoginHero />
-      </SignedOut>
-      <SignedIn>
-        <Workspace />
-      </SignedIn>
-    </>
-  );
+  if (!session?.user) return <LoginHero />;
+
+  return <Workspace key={session.user.id} user={session.user} />;
 }

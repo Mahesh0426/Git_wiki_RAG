@@ -6,6 +6,8 @@ import { inngest, functions } from "./inngest/index.js";
 import { serve } from "inngest/express";
 import indexRoutes from "./routes/index.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
+import { toNodeHandler } from "better-auth/node";
+import { auth, requireAuth, FRONTEND_URL } from "./lib/auth.js";
 
 const app = express();
 const PORT = process.env.PORT || 8001;
@@ -13,12 +15,15 @@ const PORT = process.env.PORT || 8001;
 //middlewares
 app.use(
   cors({
-    origin: "*",
+    origin: FRONTEND_URL,
     credentials: true,
     allowedHeaders: ["Content-Type", "Authorization"],
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
   }),
 );
+
+// Better Auth must be mounted before the body parsers
+app.all("/api/auth/*splat", toNodeHandler(auth));
 
 //body parsers
 app.use(express.json({ limit: "10mb" }));
@@ -34,8 +39,8 @@ app.use("/api/inngest", serve({ client: inngest, functions }));
 app.get("/", (req, res) => res.send("<h2>App is up</h2>"));
 
 //Routes
-app.use("/api/index", indexRoutes);
-app.use("/api/chat", chatRoutes);
+app.use("/api/index", requireAuth, indexRoutes);
+app.use("/api/chat", requireAuth, chatRoutes);
 
 //global error handler
 // app.use(errorHandler);

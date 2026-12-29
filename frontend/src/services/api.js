@@ -60,6 +60,7 @@ export function parseRepoInput(input) {
 export async function indexRepository({ repo, githubToken }) {
   const res = await fetch(`${API_BASE_URL}/api/index`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       repo,
@@ -82,12 +83,26 @@ export async function indexRepository({ repo, githubToken }) {
 export async function getIndexStatus(repo, signal) {
   const res = await fetch(
     `${API_BASE_URL}/api/index/status?repo=${encodeURIComponent(repo)}`,
-    { signal },
+    { signal, credentials: "include" },
   );
   if (!res.ok) {
     throw new ApiError(`Status check failed (HTTP ${res.status})`, res.status);
   }
   return parseJsonSafe(res, { status: "unknown" });
+}
+
+/**
+ * Fetch starter questions generated from the repo's own content.
+ * GET /api/chat/suggestions?repo=owner/repo
+ */
+export async function getSuggestions(repo, signal) {
+  const res = await fetch(
+    `${API_BASE_URL}/api/chat/suggestions?repo=${encodeURIComponent(repo)}`,
+    { signal, credentials: "include" },
+  );
+  if (!res.ok) throw new ApiError(`Suggestions failed (HTTP ${res.status})`, res.status);
+  const data = await parseJsonSafe(res, {});
+  return Array.isArray(data?.suggestions) ? data.suggestions : [];
 }
 
 /**
@@ -101,6 +116,7 @@ export async function getIndexStatus(repo, signal) {
 export async function askQuestion({ repo, question, signal }) {
   const res = await fetch(`${API_BASE_URL}/api/chat`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ repo, question }),
     signal,
@@ -152,6 +168,7 @@ export async function askQuestionStream({
 }) {
   const res = await fetch(`${API_BASE_URL}/api/chat/stream`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify({ repo, question }),
     signal,

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { SignInButton } from "@clerk/clerk-react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import AuthModal from "./AuthModal.jsx";
 import {
   ArrowUpRight,
   CornerDownLeft,
@@ -10,7 +10,9 @@ import {
   Quote,
   ShieldCheck,
 } from "lucide-react";
-import GitHubIcon from "../ui/GitHubIcon.jsx";
+
+// Lets any CTA on the page open the sign-in / sign-up dialog.
+const AuthDialogContext = createContext(() => {});
 
 /* Warm charcoal palette, scoped to the landing page. */
 const C = {
@@ -24,7 +26,7 @@ const C = {
   amber: "text-[#e3b36f]",
 };
 
-const STACK = ["React", "Vite", "Express", "Inngest", "Pinecone", "OpenAI", "LangChain", "Clerk", "Tailwind"];
+const STACK = ["React", "Vite", "Express", "Inngest", "Pinecone", "OpenAI", "LangChain", "Better Auth", "Tailwind"];
 
 const STEPS = [
   { n: "01", title: "Point it at a repo", body: "Paste owner/repo or a GitHub URL. Files are fetched from the default branch." },
@@ -124,18 +126,18 @@ function Wordmark() {
   );
 }
 
-function SignInCta({ size = "md", children }) {
+function SignInCta({ size = "md", mode = "signIn", children }) {
+  const openAuth = useContext(AuthDialogContext);
   const sizing = size === "lg" ? "h-12 px-6 text-sm" : "h-9 px-3.5 text-[13px]";
   return (
-    <SignInButton mode="modal" signInFallbackRedirectUrl="/">
-      <button
-        type="button"
-        className={`${sizing} group inline-flex items-center gap-2 rounded-full bg-gradient-to-b from-[#efc58a] to-[#d9a65c] font-medium text-[#1f1a12] shadow-[0_1px_0_rgba(255,255,255,0.35)_inset,0_8px_24px_-8px_rgba(227,179,111,0.55)] transition-all hover:-translate-y-px hover:shadow-[0_1px_0_rgba(255,255,255,0.4)_inset,0_12px_28px_-8px_rgba(227,179,111,0.7)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e3b36f]`}
-      >
-        <GitHubIcon size={size === "lg" ? 16 : 14} />
-        {children}
-      </button>
-    </SignInButton>
+    <button
+      type="button"
+      onClick={() => openAuth(mode)}
+      className={`${sizing} group inline-flex items-center gap-2 rounded-full bg-gradient-to-b from-[#efc58a] to-[#d9a65c] font-medium text-[#1f1a12] shadow-[0_1px_0_rgba(255,255,255,0.35)_inset,0_8px_24px_-8px_rgba(227,179,111,0.55)] transition-all hover:-translate-y-px hover:shadow-[0_1px_0_rgba(255,255,255,0.4)_inset,0_12px_28px_-8px_rgba(227,179,111,0.7)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e3b36f]`}
+    >
+      {children}
+      <ArrowUpRight size={size === "lg" ? 16 : 14} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -289,7 +291,11 @@ function ProductShot() {
 /* ---------- page ---------- */
 
 export default function LoginHero() {
+  const [authMode, setAuthMode] = useState(null); // null | "signIn" | "signUp"
+  const closeAuth = useCallback(() => setAuthMode(null), []);
+
   return (
+    <AuthDialogContext.Provider value={setAuthMode}>
     <div className={`${C.bg} ${C.text} lp-grain relative h-full overflow-x-hidden overflow-y-auto antialiased`}>
       {/* nav */}
       <header className="sticky top-0 z-30 px-4 pt-4">
@@ -344,7 +350,7 @@ export default function LoginHero() {
           </Reveal>
 
           <Reveal delay={240} className="mt-10 flex flex-wrap items-center justify-center gap-5">
-            <SignInCta size="lg">Continue with GitHub</SignInCta>
+            <SignInCta size="lg" mode="signUp">Get started free</SignInCta>
             <a href="#how" className={`inline-flex items-center gap-1 text-sm ${C.dim} transition-colors hover:text-[#f3f0e9]`}>
               How it works <ArrowUpRight size={14} aria-hidden="true" />
             </a>
@@ -473,9 +479,9 @@ export default function LoginHero() {
                 <div className="flex h-full flex-col justify-between gap-6 p-7 sm:flex-row sm:items-center">
                   <div>
                     <ShieldCheck size={18} className={C.amber} aria-hidden="true" />
-                    <h3 className="mt-4 text-lg font-medium tracking-tight">Sign in with GitHub</h3>
+                    <h3 className="mt-4 text-lg font-medium tracking-tight">Sign in with email</h3>
                     <p className={`mt-2 max-w-sm text-[14px] leading-relaxed ${C.dim}`}>
-                      Authentication is handled by Clerk, and your workspace is tied to your account.
+                      Authentication is handled by Better Auth, and your workspace is tied to your account.
                     </p>
                   </div>
                   <SignInCta>Sign in</SignInCta>
@@ -496,7 +502,7 @@ export default function LoginHero() {
                 <span className="font-serif font-normal text-[#e3b36f] italic">in a minute.</span>
               </h2>
               <div className="relative mt-10 flex justify-center">
-                <SignInCta size="lg">Continue with GitHub</SignInCta>
+                <SignInCta size="lg" mode="signUp">Get started free</SignInCta>
               </div>
             </div>
           </Reveal>
@@ -509,6 +515,10 @@ export default function LoginHero() {
           <p className={`font-mono text-[12px] ${C.faint}`}>Answers reference real files from the indexed branch.</p>
         </div>
       </footer>
+      {authMode && (
+        <AuthModal mode={authMode} onModeChange={setAuthMode} onClose={closeAuth} />
+      )}
     </div>
+    </AuthDialogContext.Provider>
   );
 }

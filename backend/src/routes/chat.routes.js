@@ -2,7 +2,7 @@ import { Router } from "express";
 import { inngest } from "../inngest/client.js";
 import { parseRepo } from "../services/github.js";
 import { isIndexing } from "../services/indexStatus.js";
-import { askQuestion, streamQuestion } from "../services/rag.js";
+import { askQuestion, streamQuestion, suggestQuestions } from "../services/rag.js";
 
 const router = Router();
 
@@ -42,6 +42,21 @@ router.post("/", async (req, res) => {
     return res.status(500).json({
       error: err.message || "Failed to generate answer from repository.",
     });
+  }
+});
+
+// GET /api/chat/suggestions?repo=owner/repo -> { suggestions: string[] }
+router.get("/suggestions", async (req, res) => {
+  try {
+    const { repoKey } = parseRepo(req.query.repo);
+    if (!repoKey || repoKey === "/") {
+      return res.status(400).json({ error: "repo is required" });
+    }
+    if (isIndexing(repoKey)) return res.json({ suggestions: [] });
+    return res.json({ suggestions: await suggestQuestions(repoKey) });
+  } catch (err) {
+    console.error("Error generating suggestions:", err);
+    return res.status(500).json({ error: "Failed to generate suggestions" });
   }
 });
 

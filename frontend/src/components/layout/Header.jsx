@@ -1,10 +1,11 @@
-import { useUser, UserButton } from "@clerk/clerk-react";
-import { BookOpen, GitBranch, Plus } from "lucide-react";
+import { BookOpen, GitBranch, LogOut, Plus } from "lucide-react";
+import { signOut, useSession } from "../../lib/auth-client.js";
 
 export default function Header({ activeRepo, onOpenIndex }) {
-  const { user } = useUser();
-  const displayName =
-    user?.username || `${user?.firstName ?? ""} ${user?.lastName ?? ""}`.trim() || "developer";
+  const { data: session } = useSession();
+  const user = session?.user;
+  const displayName = user?.name || "developer";
+  const initial = displayName.charAt(0).toUpperCase();
 
   return (
     <header className="border-line relative z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-panel/90 px-4 backdrop-blur sm:px-5">
@@ -60,22 +61,29 @@ export default function Header({ activeRepo, onOpenIndex }) {
               {displayName}
             </span>
             <span className="text-text-faint max-w-[120px] truncate text-[10px]">
-              {user?.primaryEmailAddress?.emailAddress ?? "github"}
+              {user?.email ?? "github"}
             </span>
           </div>
-          <UserButton
-            afterSignOutUrl="/"
-            appearance={{
-              elements: {
-                avatarBox: {
-                  width: 28,
-                  height: 28,
-                  borderRadius: "9999px",
-                  border: "1px solid #30363d",
-                },
-              },
-            }}
-          />
+          {user?.image ? (
+            <img
+              src={user.image}
+              alt=""
+              className="h-7 w-7 rounded-full border border-line object-cover"
+            />
+          ) : (
+            <span className="bg-accent-soft text-accent flex h-7 w-7 items-center justify-center rounded-full border border-line text-xs font-semibold">
+              {initial}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => signOut()}
+            title="Sign out"
+            aria-label="Sign out"
+            className="text-text-faint hover:text-text-primary focus-visible:ring-accent flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-panel focus-visible:outline-none focus-visible:ring-2"
+          >
+            <LogOut size={14} aria-hidden="true" />
+          </button>
         </div>
       </div>
     </header>

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import MessageBubble from "./MessageBubble.jsx";
 
+// Generic fallback shown only if project-specific suggestions can't be generated
 const QUICK_PROMPTS = [
   {
     icon: Layers,
@@ -26,6 +27,8 @@ const QUICK_PROMPTS = [
     prompt: "List the main API endpoints and their purpose",
   },
 ];
+
+const SUGGESTION_ICONS = [Layers, Braces, Database];
 
 const INDEX_STAGES = [
   { key: "queued", label: "Queued" },
@@ -106,7 +109,7 @@ function IndexFailedPanel({ repo, error, onRetry }) {
   );
 }
 
-function EmptyState({ activeRepo, onAsk, onOpenIndex }) {
+function EmptyState({ activeRepo, suggestions, onAsk, onOpenIndex }) {
   if (!activeRepo) {
     return (
       <div className="flex h-full items-center justify-center px-4">
@@ -135,6 +138,14 @@ function EmptyState({ activeRepo, onAsk, onOpenIndex }) {
   }
 
   const [owner, name] = activeRepo.split("/");
+  const isLoadingSuggestions = suggestions === undefined || suggestions === "loading";
+  const prompts = Array.isArray(suggestions)
+    ? suggestions.map((prompt, i) => ({
+        icon: SUGGESTION_ICONS[i % SUGGESTION_ICONS.length],
+        prompt,
+      }))
+    : QUICK_PROMPTS;
+
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto px-4 py-8">
       <div className="animate-fade-up w-full max-w-2xl text-center">
@@ -156,7 +167,18 @@ function EmptyState({ activeRepo, onAsk, onOpenIndex }) {
         </p>
 
         <div className="mt-8 grid gap-2.5 text-left sm:grid-cols-1">
-          {QUICK_PROMPTS.map(({ icon: Icon, prompt }, i) => (
+          {isLoadingSuggestions &&
+            [0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="border-line bg-panel flex animate-pulse items-center gap-3 rounded-xl border px-4 py-3.5"
+                aria-hidden="true"
+              >
+                <span className="bg-elevated h-8 w-8 shrink-0 rounded-lg" />
+                <span className="bg-elevated h-3.5 flex-1 rounded" style={{ maxWidth: `${70 - i * 12}%` }} />
+              </div>
+            ))}
+          {!isLoadingSuggestions && prompts.map(({ icon: Icon, prompt }, i) => (
             <button
               key={prompt}
               type="button"
@@ -188,6 +210,7 @@ export default function ChatContainer({
   isLoading,
   activeRepo,
   indexInfo,
+  suggestions,
   onRetryIndex,
   onAsk,
   onOpenIndex,
@@ -237,6 +260,7 @@ export default function ChatContainer({
       ) : (
         <EmptyState
           activeRepo={activeRepo}
+          suggestions={suggestions}
           onAsk={onAsk}
           onOpenIndex={onOpenIndex}
         />
