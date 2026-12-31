@@ -1,7 +1,45 @@
-import { BookOpen, GitBranch, LogOut, Plus } from "lucide-react";
+import { BookOpen, Gauge, GitBranch, LogOut, Plus } from "lucide-react";
 import { signOut, useSession } from "../../lib/auth-client.js";
 
-export default function Header({ activeRepo, onOpenIndex }) {
+function formatReset(resetAt) {
+  try {
+    return new Date(resetAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  } catch {
+    return "midnight UTC";
+  }
+}
+
+function UsagePill({ usage }) {
+  if (!usage) return null;
+  const { remaining, user, global, resetAt } = usage;
+  const appFull = global.used >= global.limit;
+  const tone =
+    remaining === 0
+      ? "border-red-500/40 bg-red-500/10 text-red-300"
+      : remaining <= 1
+        ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+        : "border-line bg-canvas text-text-faint";
+  const title =
+    `You: ${user.used} of ${user.limit} used today. ` +
+    `Everyone: ${global.used} of ${global.limit} used today. ` +
+    `Resets at ${formatReset(resetAt)}.`;
+
+  return (
+    <span
+      title={title}
+      className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium sm:inline-flex ${tone}`}
+    >
+      <Gauge size={12} aria-hidden="true" />
+      {remaining === 0
+        ? appFull && user.used < user.limit
+          ? "Daily app limit reached"
+          : "No requests left today"
+        : `${remaining} request${remaining === 1 ? "" : "s"} left today`}
+    </span>
+  );
+}
+
+export default function Header({ activeRepo, usage, onOpenIndex }) {
   const { data: session } = useSession();
   const user = session?.user;
   const displayName = user?.name || "developer";
@@ -45,6 +83,7 @@ export default function Header({ activeRepo, onOpenIndex }) {
 
       {/* Actions */}
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <UsagePill usage={usage} />
         <button
           type="button"
           onClick={onOpenIndex}

@@ -31,25 +31,25 @@ export const indexRepo = inngest.createFunction(
     try {
       // Step 1: Fetch files from GitHub
       const files = await step.run("fetch-github-files", async () => {
-        setIndexStatus(repoKey, { status: "indexing", stage: "fetching" });
+        await setIndexStatus(repoKey, { status: "indexing", stage: "fetching" });
         return fetchRepoFiles(rawToken, owner, repoName);
       });
 
       // Step 2: Chunk the files
       const chunks = await step.run("chunk-files", async () => {
-        setIndexStatus(repoKey, { stage: "chunking" });
+        await setIndexStatus(repoKey, { stage: "chunking" });
         return chunkFiles(files, repoKey);
       });
 
       // Step 3: Save the chunks to Pinecone
       const saveResult = await step.run("save-to-pinecone", async () => {
-        setIndexStatus(repoKey, { stage: "embedding" });
+        await setIndexStatus(repoKey, { stage: "embedding" });
         return saveChunks(repoKey, chunks);
       });
 
       await step.run("mark-ready", async () => {
         clearSuggestionsCache(repoKey); // re-index => regenerate suggestions
-        setIndexStatus(repoKey, { status: "ready", stage: "done", error: null });
+        await setIndexStatus(repoKey, { status: "ready", stage: "done", error: null });
       });
 
       return {
@@ -59,7 +59,7 @@ export const indexRepo = inngest.createFunction(
         saved: saveResult.saved,
       };
     } catch (error) {
-      setIndexStatus(repoKey, {
+      await setIndexStatus(repoKey, {
         status: "failed",
         error: error?.message || "Indexing failed",
       });

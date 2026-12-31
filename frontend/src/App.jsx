@@ -8,7 +8,15 @@ import ChatContainer from "./components/chat/ChatContainer.jsx";
 import ChatInput from "./components/chat/ChatInput.jsx";
 import IndexRepoModal from "./components/repo/IndexRepoModal.jsx";
 
-import { askQuestionStream, getIndexStatus, getSuggestions } from "./services/api.js";
+import {
+  askQuestionStream,
+  getChatHistory,
+  getIndexStatus,
+  getSuggestions,
+  getUsage,
+  listRepos,
+  removeRepo,
+} from "./services/api.js";
 
 const STORAGE_PREFIX = "gitwiki:workspace";
 
@@ -16,28 +24,45 @@ function storageKey(userId) {
   return `${STORAGE_PREFIX}:${userId}`;
 }
 
-function readWorkspace(userId) {
+// Only the last-opened repo is kept in the browser; repos and chats live in the database.
+function readActiveRepo(userId) {
   try {
     const raw = localStorage.getItem(storageKey(userId));
-    if (!raw) return { repos: [], activeRepo: null };
-    const parsed = JSON.parse(raw);
-    return {
-      repos: Array.isArray(parsed.repos) ? parsed.repos : [],
-      activeRepo: parsed.activeRepo ?? null,
-    };
+    return raw ? (JSON.parse(raw).activeRepo ?? null) : null;
   } catch {
-    return { repos: [], activeRepo: null };
+    return null;
   }
+}
+
+function LoadingScreen({ label }) {
+  return (
+    <div className="bg-canvas flex h-full items-center justify-center">
+      <div className="flex flex-col items-center gap-4">
+        <div className="h-9 w-9 animate-spin rounded-full border-2 border-line border-t-accent" />
+        <p className="text-text-faint text-sm">{label}</p>
+      </div>
+    </div>
+  );
 }
 
 function Workspace({ user }) {
   const userId = user?.id ?? "anonymous";
 
-  const [repos, setRepos] = useState(() => readWorkspace(userId).repos);
-  const [activeRepo, setActiveRepo] = useState(() => {
-    const data = readWorkspace(userId);
-    return data.activeRepo ?? data.repos[0] ?? null;
-  });
+  const [repos, setRepos] = useState([]);
+  const [reposLoaded, setReposLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [activeRepo, setActiveRepo] = useState(() => readActiveRepo(userId));
+  const [usage, setUsage] = useState(null);
+  const refreshUsage = useCallback(() => {
+    getUsage()
+      .then(setUsage)
+      .catch(() => {
+        /* usage display is optional */
+      });
+  }, []);
+  useEffect(refreshUsage, [refreshUsage]);
+
+  // repo -> messages; absent = history not loaded yet
   const [messagesByRepo, setMessagesByRepo] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [showIndexModal, setShowIndexModal] = useState(false);
@@ -89,26 +114,51 @@ function Workspace({ user }) {
     };
   }, [indexingKey]);
 
-  // After a page reload, find out if any saved repo is still indexing
+  // Load the user's repos (and any in-progress or failed indexing) from the server
   useEffect(() => {
-    let cancelled = false;
-    repos.forEach(async (repo) => {
-      try {
-        const info = await getIndexStatus(repo);
-        if (cancelled || info.status !== "indexing") return;
-        setIndexState((prev) => ({
-          ...prev,
-          [repo]: { status: "indexing", stage: info.stage },
-        }));
-      } catch {
-        /* backend unreachable — ignore */
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const controller = new AbortController();
+    listRepos(controller.signal)
+      .then((list) => {
+        const names = list.map((r) => r.repo);
+        setRepos(names);
+        setIndexState(
+          Object.fromEntries(
+            list
+              .filter((r) => r.status === "indexing" || r.status === "failed")
+              .map((r) => [
+                r.repo,
+                r.status === "indexing"
+                  ? { status: "indexing", stage: r.stage }
+                  : { status: "failed", error: r.error },
+              ]),
+          ),
+        );
+        setActiveRepo((prev) => (prev && names.includes(prev) ? prev : (names[0] ?? null)));
+        setReposLoaded(true);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setLoadError(err?.message || "Could not load your workspace.");
+        setReposLoaded(true);
+      });
+    return () => controller.abort();
   }, []);
+
+  // Load saved chat history the first time a repo is opened
+  const historyLoaded = !activeRepo || messagesByRepo[activeRepo] !== undefined;
+  useEffect(() => {
+    if (!activeRepo || historyLoaded) return undefined;
+    const repo = activeRepo;
+    const controller = new AbortController();
+    const store = (messages) =>
+      setMessagesByRepo((prev) => (prev[repo] !== undefined ? prev : { ...prev, [repo]: messages }));
+    getChatHistory(repo, controller.signal)
+      .then(store)
+      .catch(() => {
+        if (!controller.signal.aborted) store([]);
+      });
+    return () => controller.abort();
+  }, [activeRepo, historyLoaded]);
 
   const activeIndex = activeRepo ? indexState[activeRepo] : undefined;
   const isActiveIndexing = activeIndex?.status === "indexing";
@@ -140,17 +190,15 @@ function Workspace({ user }) {
 
   const messages = activeRepo ? (messagesByRepo[activeRepo] ?? []) : [];
 
-  // Persist the per-user workspace in localStorage
+  // Remember the last-opened repo in this browser
   useEffect(() => {
+    if (!reposLoaded) return;
     try {
-      localStorage.setItem(
-        storageKey(userId),
-        JSON.stringify({ repos, activeRepo }),
-      );
+      localStorage.setItem(storageKey(userId), JSON.stringify({ activeRepo }));
     } catch {
       /* storage unavailable — state still works in memory */
     }
-  }, [userId, repos, activeRepo]);
+  }, [userId, activeRepo, reposLoaded]);
 
   const handleIndexSuccess = useCallback((repo) => {
     setRepos((prev) => (prev.includes(repo) ? prev : [...prev, repo]));
@@ -165,10 +213,12 @@ function Workspace({ user }) {
     });
     setActiveRepo(repo);
     setShowIndexModal(false);
-  }, []);
+    refreshUsage();
+  }, [refreshUsage]);
 
   const handleDeleteRepo = useCallback(
     (repo) => {
+      const previous = repos;
       const next = repos.filter((r) => r !== repo);
       setRepos(next);
       if (activeRepo === repo) setActiveRepo(next[0] ?? null);
@@ -177,6 +227,10 @@ function Workspace({ user }) {
         delete rest[repo];
         return rest;
       });
+      removeRepo(repo).catch((err) => {
+        console.error("Failed to remove repo:", err);
+        setRepos(previous); // put it back so the sidebar matches the server
+      });
     },
     [repos, activeRepo],
   );
@@ -184,7 +238,7 @@ function Workspace({ user }) {
   const handleAsk = useCallback(
     async (question) => {
       const text = question.trim();
-      if (!text || !activeRepo || isLoading || isActiveIndexing) return;
+      if (!text || !activeRepo || isLoading || isActiveIndexing || !historyLoaded) return;
 
       const userMessage = {
         id: crypto.randomUUID(),
@@ -252,10 +306,28 @@ function Workspace({ user }) {
         }));
       } finally {
         setIsLoading(false);
+        refreshUsage();
       }
     },
-    [activeRepo, isLoading, isActiveIndexing],
+    [activeRepo, isLoading, isActiveIndexing, historyLoaded, refreshUsage],
   );
+
+  if (!reposLoaded) return <LoadingScreen label="Loading workspace…" />;
+
+  if (loadError) {
+    return (
+      <div className="bg-canvas flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+        <p className="text-text-primary text-sm">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="bg-accent hover:bg-accent-hover rounded-lg px-4 py-2 text-sm font-semibold text-white"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-canvas flex h-full overflow-hidden">
@@ -275,6 +347,7 @@ function Workspace({ user }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Header
           activeRepo={activeRepo}
+          usage={usage}
           onOpenIndex={() => setShowIndexModal(true)}
         />
         <ChatContainer
@@ -289,7 +362,7 @@ function Workspace({ user }) {
         />
         <ChatInput
           onSubmit={handleAsk}
-          loading={isLoading}
+          loading={isLoading || !historyLoaded}
           hasRepo={Boolean(activeRepo)}
           activeRepo={activeRepo}
           indexing={isActiveIndexing}
@@ -309,16 +382,7 @@ function Workspace({ user }) {
 export default function App() {
   const { data: session, isPending } = useSession();
 
-  if (isPending) {
-    return (
-      <div className="bg-canvas flex h-full items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-9 w-9 animate-spin rounded-full border-2 border-line border-t-accent" />
-          <p className="text-text-faint text-sm">Loading workspace…</p>
-        </div>
-      </div>
-    );
-  }
+  if (isPending) return <LoadingScreen label="Loading workspace…" />;
 
   if (!session?.user) return <LoginHero />;
 

@@ -99,6 +99,17 @@ export function parseRepo(input) {
   return { owner, repo, repoKey: `${owner}/${repo}` };
 }
 
+// Like parseRepo, but throws (status 400) when owner or repo is missing.
+export function parseRepoStrict(input) {
+  const parsed = parseRepo(input);
+  if (!parsed.owner || !parsed.repo) {
+    const err = new Error("A valid GitHub repository (owner/repo) is required");
+    err.status = 400;
+    throw err;
+  }
+  return parsed;
+}
+
 //fetch repo files function
 export async function fetchRepoFiles(token, owner, repo) {
   // create octokit instance to access the GitHub API

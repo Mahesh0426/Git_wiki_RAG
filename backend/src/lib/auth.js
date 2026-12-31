@@ -1,16 +1,16 @@
 import "dotenv/config";
-import { DatabaseSync } from "node:sqlite";
 import { betterAuth } from "better-auth";
+import { prismaAdapter } from "better-auth/adapters/prisma";
 import { fromNodeHeaders } from "better-auth/node";
+import { prisma } from "./prisma.js";
 
 export const FRONTEND_URL = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
 
 export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL || `http://localhost:${process.env.PORT || 8001}`,
   secret: process.env.BETTER_AUTH_SECRET,
-  // Local SQLite file for now. To move to Neon + Prisma later, replace with:
-  //   database: prismaAdapter(prisma, { provider: "postgresql" }),
-  database: new DatabaseSync(process.env.AUTH_DB_PATH || "auth.db"),
+  // Users and sessions are stored in Neon Postgres through Prisma.
+  database: prismaAdapter(prisma, { provider: "postgresql" }),
   trustedOrigins: [FRONTEND_URL],
   emailAndPassword: {
     enabled: true,

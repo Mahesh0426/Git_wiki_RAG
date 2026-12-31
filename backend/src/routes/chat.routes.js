@@ -1,12 +1,15 @@
 import { Router } from "express";
 import { inngest } from "../inngest/client.js";
-import { parseRepo } from "../services/github.js";
+import { parseRepoStrict as parseRepo } from "../services/github.js";
 import { isIndexing } from "../services/indexStatus.js";
 import { askQuestion, streamQuestion, suggestQuestions } from "../services/rag.js";
+import { clearHistory, getHistory, saveAnswer, saveQuestion } from "../services/history.js";
+import { consumeQuota, RateLimitError, sendRateLimited } from "../services/rateLimit.js";
 
 const router = Router();
 
 router.post("/", async (req, res) => {
+  let refund;
   try {
     const { repo, question } = req.body ?? {};
 
@@ -16,9 +19,11 @@ router.post("/", async (req, res) => {
 
     const { repoKey } = parseRepo(repo);
 
-    if (isIndexing(repoKey)) {
+    if (await isIndexing(repoKey)) {
       return res.status(409).json({ error: "This repository is still being indexed. Please wait a moment and try again." });
     }
+
+    refund = await consumeQuota(req.user.id);
 
     // Record the event in Inngest in background
     inngest
@@ -30,14 +35,26 @@ router.post("/", async (req, res) => {
         console.warn("Failed to record chat event in Inngest:", err.message),
       );
 
+    const conversationId = await saveQuestion(req.user.id, repoKey, question);
+
     // Retrieve relevant code chunks and generate answer
-    const result = await askQuestion(repoKey, question);
+    let result;
+    try {
+      result = await askQuestion(repoKey, question);
+    } catch (err) {
+      await saveAnswer(conversationId, { error: err.message || "Failed to generate answer" }).catch(() => {});
+      throw err;
+    }
+    await saveAnswer(conversationId, { content: result.answer, sources: result.sources || [] });
 
     return res.json({
       answer: result.answer,
       sources: result.sources || [],
     });
   } catch (err) {
+    if (err instanceof RateLimitError) return sendRateLimited(res, err);
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    await refund?.(); // no answer was produced, so don't count it
     console.error("Error answering question:", err);
     return res.status(500).json({
       error: err.message || "Failed to generate answer from repository.",
@@ -52,9 +69,10 @@ router.get("/suggestions", async (req, res) => {
     if (!repoKey || repoKey === "/") {
       return res.status(400).json({ error: "repo is required" });
     }
-    if (isIndexing(repoKey)) return res.json({ suggestions: [] });
+    if (await isIndexing(repoKey)) return res.json({ suggestions: [] });
     return res.json({ suggestions: await suggestQuestions(repoKey) });
   } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     console.error("Error generating suggestions:", err);
     return res.status(500).json({ error: "Failed to generate suggestions" });
   }
@@ -76,8 +94,26 @@ router.post("/stream", async (req, res) => {
     return res.status(400).json({ error: err.message || "Invalid repo" });
   }
 
-  if (isIndexing(repoKey)) {
+  if (await isIndexing(repoKey)) {
     return res.status(409).json({ error: "This repository is still being indexed. Please wait a moment and try again." });
+  }
+
+  let refund;
+  try {
+    refund = await consumeQuota(req.user.id);
+  } catch (err) {
+    if (err instanceof RateLimitError) return sendRateLimited(res, err);
+    console.error("Failed to check rate limit:", err);
+    return res.status(500).json({ error: "Failed to check your usage. Please try again." });
+  }
+
+  let conversationId;
+  try {
+    conversationId = await saveQuestion(req.user.id, repoKey, question);
+  } catch (err) {
+    await refund();
+    console.error("Failed to save question:", err);
+    return res.status(500).json({ error: "Failed to save your question. Please try again." });
   }
 
   res.writeHead(200, {
@@ -106,20 +142,64 @@ router.post("/stream", async (req, res) => {
       console.warn("Failed to record chat event in Inngest:", err.message),
     );
 
+  // Collect the answer as it streams so it can be saved afterwards
+  let answer = "";
+  let answerSources = [];
+  let answerError = null;
+
   try {
     await streamQuestion(repoKey, question, {
       signal: controller.signal,
-      onSources: (sources) => send("sources", sources),
-      onToken: (token) => send("token", token),
+      onSources: (sources) => {
+        answerSources = Array.isArray(sources) ? sources : [];
+        send("sources", sources);
+      },
+      onToken: (token) => {
+        answer += token;
+        send("token", token);
+      },
     });
     send("done", {});
   } catch (err) {
     if (!controller.signal.aborted) {
       console.error("Error streaming answer:", err);
-      send("error", err.message || "Failed to generate answer from repository.");
+      answerError = err.message || "Failed to generate answer from repository.";
+      send("error", answerError);
+      if (!answer) await refund(); // nothing was produced, so don't count it
     }
   } finally {
     res.end();
+    // Save whatever was produced, including a partial answer if the user left mid-stream
+    if (answer || answerError) {
+      saveAnswer(conversationId, { content: answer, sources: answerSources, error: answerError }).catch((err) =>
+        console.error("Failed to save answer:", err),
+      );
+    }
+  }
+});
+
+// GET /api/chat/history?repo=owner/repo -> { messages: [...] }
+router.get("/history", async (req, res) => {
+  try {
+    const { repoKey } = parseRepo(req.query.repo);
+    return res.json({ messages: await getHistory(req.user.id, repoKey) });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    console.error("Error loading chat history:", err);
+    return res.status(500).json({ error: "Failed to load chat history" });
+  }
+});
+
+// DELETE /api/chat/history?repo=owner/repo -> clears the user's chat for that repo
+router.delete("/history", async (req, res) => {
+  try {
+    const { repoKey } = parseRepo(req.query.repo);
+    await clearHistory(req.user.id, repoKey);
+    return res.status(204).end();
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    console.error("Error clearing chat history:", err);
+    return res.status(500).json({ error: "Failed to clear chat history" });
   }
 });
 

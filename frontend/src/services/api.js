@@ -246,3 +246,59 @@ export function sourceUrl(repo, filePath) {
   const encoded = filePath.split("/").map((part) => encodeURIComponent(part)).join("/");
   return `https://github.com/${repo}/blob/HEAD/${encoded}`;
 }
+/**
+ * The signed-in user's repositories with their indexing status.
+ * GET /api/repos -> { repos: [{ repo, status, stage?, error? }] }
+ */
+export async function listRepos(signal) {
+  const res = await fetch(`${API_BASE_URL}/api/repos`, { signal, credentials: "include" });
+  const data = await parseJsonSafe(res, {});
+  if (!res.ok) throw new ApiError(data?.error || `Loading repositories failed (HTTP ${res.status})`, res.status);
+  return Array.isArray(data?.repos) ? data.repos : [];
+}
+
+/**
+ * Remove a repo from the user's workspace (and their chats about it).
+ * DELETE /api/repos?repo=owner/repo
+ */
+export async function removeRepo(repo) {
+  const res = await fetch(`${API_BASE_URL}/api/repos?repo=${encodeURIComponent(repo)}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const data = await parseJsonSafe(res, {});
+    throw new ApiError(data?.error || `Removing repository failed (HTTP ${res.status})`, res.status);
+  }
+}
+
+/**
+ * Saved chat messages for a repo, oldest first.
+ * GET /api/chat/history?repo=owner/repo -> { messages: [...] }
+ */
+export async function getChatHistory(repo, signal) {
+  const res = await fetch(`${API_BASE_URL}/api/chat/history?repo=${encodeURIComponent(repo)}`, {
+    signal,
+    credentials: "include",
+  });
+  const data = await parseJsonSafe(res, {});
+  if (!res.ok) throw new ApiError(data?.error || `Loading chat history failed (HTTP ${res.status})`, res.status);
+  return (Array.isArray(data?.messages) ? data.messages : []).map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    sources: m.sources ?? [],
+    ...(m.error ? { error: m.error } : {}),
+  }));
+}
+
+/**
+ * Today's usage against the daily limits.
+ * GET /api/usage -> { user: { used, limit }, global: { used, limit }, remaining, resetAt }
+ */
+export async function getUsage(signal) {
+  const res = await fetch(`${API_BASE_URL}/api/usage`, { signal, credentials: "include" });
+  const data = await parseJsonSafe(res, {});
+  if (!res.ok) throw new ApiError(data?.error || `Loading usage failed (HTTP ${res.status})`, res.status);
+  return data;
+}
